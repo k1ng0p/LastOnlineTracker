@@ -2,7 +2,7 @@
  * @name LastOnlineTracker
  * @author k1ng_op
  * @description Shows "Active X ago" under usernames in the DM list.
- * @version 1.2.5
+ * @version 1.2.6
  * @authorId 641266820187160576
  * @authorLink https://github.com/k1ng0p
  * @source https://github.com/k1ng0p/LastOnlineTracker
@@ -12,17 +12,18 @@
 const config = {
     changelog: [
         { title: "Added", type: "added", items: [
-            "Persistent last-seen storage — keeps last-seen times saved after Discord restarts",
-            "OFF by default, with a warning popup before you can turn it on"
+            "12-hour and 24-hour time formats",
+            "Older times now show the day or date, like Yesterday, Saturday or Dec 9"
         ] }
     ]
 };
 
 const NAME = "LastOnlineTracker";
-const VERSION = "1.2.5";
+const VERSION = "1.2.6";
 const MAX_TRACKED = 500;
 const LABELS = ["Active", "Last seen", "Online", "Seen"];
-const FORMATS = [["Relative (5m ago)", "relative"], ["Exact (2:34 PM)", "exact"]];
+const FORMATS = [["Relative (5m ago)", "relative"], ["12-hour (2:34 PM)", "exact12"], ["24-hour (14:34)", "exact24"]];
+const CLOCK = { exact12: { hour12: true }, exact24: { hourCycle: "h23" } };
 const PERSIST_NOTE = "keep last-seen saved after Discord restarts. OFF by default.";
 const PERSIST_WARNING = "Don't turn this on if you don't know how persistent last-seen works. " +
     "Saved times only update when that person goes offline again — they don't refresh on their own, " +
@@ -41,6 +42,9 @@ module.exports = class LastOnlineTracker {
         this.onPresenceChange = this.onPresenceChange.bind(this);
 
         const saved = BdApi.Data.load(NAME, "settings") || {};
+        // old "exact" setting followed the system clock
+        if (saved.timeFormat === "exact")
+            saved.timeFormat = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12 ? "exact12" : "exact24";
         this.settings = {
             label: LABELS.includes(saved.label) ? saved.label : "Active",
             timeFormat: FORMATS.some(([, v]) => v === saved.timeFormat) ? saved.timeFormat : "relative",
@@ -152,9 +156,20 @@ module.exports = class LastOnlineTracker {
     }
 
     formatTime(ts) {
-        return this.settings.timeFormat === "exact"
-            ? new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-            : this.ago(Date.now() - ts);
+        const format = this.settings.timeFormat;
+        if (format === "relative") return this.ago(Date.now() - ts);
+
+        const date = new Date(ts);
+        const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...CLOCK[format] });
+
+        // rounded so a 23h or 25h DST day still counts as one
+        const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86_400_000);
+        if (days <= 0) return time;
+        if (days === 1) return `${time} Yesterday`;
+        if (days < 7) return `${time} ${date.toLocaleDateString([], { weekday: "long" })}`;
+
+        const year = date.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+        return `${time} ${date.toLocaleDateString([], { month: "short", day: "numeric", year })}`;
     }
 
     getRecipientId(row) {
@@ -186,7 +201,7 @@ module.exports = class LastOnlineTracker {
             const ts = this.lastSeen.get(slot.dataset.userId);
             const show = ts !== undefined && this.isOffline(slot.dataset.userId);
             slot.textContent = show ? `${this.settings.label} ${this.formatTime(ts)}` : "";
-            if (show) slot.title = new Date(ts).toLocaleString();
+            if (show) slot.title = new Date(ts).toLocaleString([], CLOCK[this.settings.timeFormat]);
             else slot.removeAttribute("title");
         });
     }

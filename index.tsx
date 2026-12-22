@@ -71,10 +71,27 @@ function ago(ms: number) {
     return d < 7 ? `${d | 0}d ago` : `${(d / 7) | 0}w ago`;
 }
 
+const clock: Record<string, Intl.DateTimeFormatOptions> = {
+    exact12: { hour12: true },
+    exact24: { hourCycle: "h23" },
+};
+
 function formatTime(ts: number) {
-    return settings.store.timeFormat === "exact"
-        ? new Date(ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-        : ago(Date.now() - ts);
+    const format = settings.store.timeFormat;
+    if (!format.startsWith("exact")) return ago(Date.now() - ts);
+
+    const date = new Date(ts);
+    const now = new Date();
+    const time = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", ...clock[format] });
+
+    // rounded so a 23h or 25h DST day still counts as one
+    const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ts).setHours(0, 0, 0, 0)) / 86_400_000);
+    if (days <= 0) return time;
+    if (days === 1) return `${time} Yesterday`;
+    if (days < 7) return `${time} ${date.toLocaleDateString([], { weekday: "long" })}`;
+
+    const year = date.getFullYear() === now.getFullYear() ? undefined : "numeric";
+    return `${time} ${date.toLocaleDateString([], { month: "short", day: "numeric", year })}`;
 }
 
 function isOffline(id: string) {
@@ -153,7 +170,8 @@ const settings = definePluginSettings({
         description: "how the time is shown",
         options: [
             { label: "Relative (5m ago)", value: "relative", default: true },
-            { label: "Exact (2:34 PM)", value: "exact" },
+            { label: "12-hour (2:34 PM)", value: "exact12" },
+            { label: "24-hour (14:34)", value: "exact24" },
         ],
     },
     persist: {
@@ -196,7 +214,7 @@ function BelowNameText({ userId }: { userId: string; }) {
             <span ref={anchorRef} style={{ display: "none" }} />
             {slot && ReactDOM.createPortal(
                 show
-                    ? <span title={new Date(ts!).toLocaleString()}>{settings.store.label} {formatTime(ts!)}</span>
+                    ? <span title={new Date(ts!).toLocaleString([], clock[settings.store.timeFormat])}>{settings.store.label} {formatTime(ts!)}</span>
                     : null,
                 slot
             )}
@@ -224,6 +242,9 @@ export default definePlugin({
 
     async start() {
         await loadPersistState();
+        // old "exact" setting followed the system clock
+        if ((settings.store.timeFormat as string) === "exact")
+            settings.store.timeFormat = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12 ? "exact12" : "exact24";
         document.querySelectorAll(".los-slot").forEach(el => el.remove());
 
         if (!document.getElementById("los-style")) {
