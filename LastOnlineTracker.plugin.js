@@ -2,7 +2,7 @@
  * @name LastOnlineTracker
  * @author k1ng_op
  * @description Shows "Active X ago" under usernames in the DM list.
- * @version 1.2.6
+ * @version 1.2.7
  * @authorId 641266820187160576
  * @authorLink https://github.com/k1ng0p
  * @source https://github.com/k1ng0p/LastOnlineTracker
@@ -11,15 +11,15 @@
 
 const config = {
     changelog: [
-        { title: "Added", type: "added", items: [
-            "12-hour and 24-hour time formats",
-            "Older times now show the day or date, like Yesterday, Saturday or Dec 9"
+        { title: "Fixed", type: "fixed", items: [
+            "Fixed conflict with some plugins",
+            "Fixed last seen disappearing after the DM list rebuilds"     
         ] }
     ]
 };
 
 const NAME = "LastOnlineTracker";
-const VERSION = "1.2.6";
+const VERSION = "1.2.7";
 const MAX_TRACKED = 500;
 const LABELS = ["Active", "Last seen", "Online", "Seen"];
 const FORMATS = [["Relative (5m ago)", "relative"], ["12-hour (2:34 PM)", "exact12"], ["24-hour (14:34)", "exact24"]];
@@ -79,13 +79,13 @@ module.exports = class LastOnlineTracker {
             .los-settings > *:last-child [class*="divider"] { display: none !important; }
         `);
 
-        const root = document.querySelector('nav[class*="privateChannels"]') || document.body;
         this.observer = new MutationObserver(() => {
             if (this.scanQueued) return;
             this.scanQueued = true;
             requestAnimationFrame(() => { this.scanQueued = false; this.scan(); });
         });
-        this.observer.observe(root, { childList: true, subtree: true });
+        // body, not the DM nav: the nav can be replaced, leaving an observer on a dead node
+        this.observer.observe(document.body, { childList: true, subtree: true });
         this.scan();
         this.tickInterval = setInterval(() => {
             if (document.querySelector(".los-slot")) this.updateTexts();
@@ -200,7 +200,9 @@ module.exports = class LastOnlineTracker {
         document.querySelectorAll(".los-slot").forEach(slot => {
             const ts = this.lastSeen.get(slot.dataset.userId);
             const show = ts !== undefined && this.isOffline(slot.dataset.userId);
-            slot.textContent = show ? `${this.settings.label} ${this.formatTime(ts)}` : "";
+            const text = show ? `${this.settings.label} ${this.formatTime(ts)}` : "";
+            // writing unchanged text would retrigger the observer every frame
+            if (slot.textContent !== text) slot.textContent = text;
             if (show) slot.title = new Date(ts).toLocaleString([], CLOCK[this.settings.timeFormat]);
             else slot.removeAttribute("title");
         });
